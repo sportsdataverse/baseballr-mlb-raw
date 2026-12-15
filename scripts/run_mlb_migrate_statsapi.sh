@@ -26,34 +26,11 @@ for (( y=FIRST; y<=LAST; y++ )); do
   n_src=$(ls "${SRC}/${y}" | wc -l)
   cp -n "${SRC}/${y}"/*.json.gz "mlb/raw/statsapi/${y}/"
   echo "$(ts) ${y}: copied ${n_src} source files"
-  if ! "${PY}" python/mlb_raw_02_statsapi_scrape.py --season "$y"; then
-    # Stage 02 exits 1 when it refuses a game. A Final game MLB serves with zero plays (common
-    # before 2001) is refused by design; baseballr-data kept those empty payloads. Move such
-    # copies out of the store (kept under UPSTREAM_EMPTY, listed in the log). A refused game
-    # whose copy has plays is a real failure.
-    "${PY}" - "$y" "${UPSTREAM_EMPTY:-C:/sdv-cache/lane-g-mlb-upstream-empty}" <<'PY' || { echo "$(ts) ${y}: statsapi stage FAILED"; rc=1; break; }
-import csv, gzip, json, shutil, sys
-from pathlib import Path
-y, keep = sys.argv[1], Path(sys.argv[2]) / sys.argv[1]
-have = {r["game_pk"] for r in csv.DictReader(open(f"mlb/raw/manifest/{y}.csv", encoding="utf-8")) if r.get("statsapi_path")}
-moved, real = [], []
-for p in Path(f"mlb/raw/statsapi/{y}").glob("*.json.gz"):
-    pk = p.name.split(".")[0]
-    if pk in have:
-        continue
-    d = json.loads(gzip.decompress(p.read_bytes()))
-    if (d.get("liveData") or {}).get("plays", {}).get("allPlays"):
-        real.append(pk)
-        continue
-    keep.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(p), keep / p.name)
-    moved.append(pk)
-print(f"upstream-empty {y}: moved {len(moved)} zero-play copies out of the store: {' '.join(sorted(moved, key=int))}")
-if real:
-    print(f"refused games WITH plays {y}: {real}")
-sys.exit(1 if real else 0)
-PY
-  fi
+  # Stage 02 exits 1 when it refuses a game (e.g. a Final game MLB serves with zero plays).
+  # Refusals are expected for copies; the reconcile below moves every file the manifest did not
+  # capture out of the store, and the gate then requires files == captured games.
+  "${PY}" python/mlb_raw_02_statsapi_scrape.py --season "$y" || echo "$(ts) ${y}: stage 02 refused some games (rc=1); reconciling"
+  "${PY}" scripts/_reconcile_statsapi.py "$y" "${UPSTREAM_EMPTY:-C:/sdv-cache/lane-g-mlb-not-in-store}" || { echo "$(ts) ${y}: reconcile FAILED"; rc=1; break; }
   "${PY}" - "$y" <<'PY' || { echo "$(ts) ${y}: GATE FAILED"; rc=1; break; }
 import csv, gzip, json, sys
 from pathlib import Path
@@ -71,9 +48,9 @@ for pk, p in files.items():
         bad.append(pk)
 extra = sorted(set(files) - {r["game_pk"] for r in rows})
 print(f"gate {y}: manifest={len(rows)} with_statsapi={len(want)} files={len(files)} missing={len(missing)} bad={len(bad)} extra_not_in_manifest={len(extra)} {extra[:5]}")
-sys.exit(1 if (missing or bad) else 0)
+sys.exit(1 if (missing or bad or len(files) != len(want)) else 0)
 PY
-  git add -- "mlb/raw/statsapi/${y}" "mlb/raw/manifest/${y}.csv" mlb/raw/manifest/index.csv "mlb/raw/schedule/${y}.json.gz"
+  git add -A -- "mlb/raw/statsapi/${y}" "mlb/raw/manifest/${y}.csv" mlb/raw/manifest/index.csv "mlb/raw/schedule/${y}.json.gz"
   git commit -q -m "data(mlb): migrate statsapi ${y} from baseballr-data" || true
   for i in 1 2 3; do git fetch -q origin && git rebase -q origin/main && git push -q origin HEAD:main && break; sleep 5; done
   echo "$(ts) ${y}: pushed $(git rev-parse --short HEAD)"
