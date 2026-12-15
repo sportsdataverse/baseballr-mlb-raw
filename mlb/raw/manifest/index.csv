@@ -3,4 +3,5 @@ season,games,game_types,statsapi_captured,statsapi_bytes,savant_captured,savant_
 1989,2121,A:1|L:10|R:2106|W:4,2120,97551552,0,0,manifest/1989.csv
 1990,2120,A:1|L:10|R:2105|W:4,2119,98618979,0,0,manifest/1990.csv
 1991,2124,A:1|L:12|R:2104|W:7,2123,97917148,0,0,manifest/1991.csv
+1992,2126,A:1|L:13|R:2106|W:6,2125,94462586,0,0,manifest/1992.csv
 2024,2959,A:1|D:18|E:13|F:9|L:11|R:2430|S:472|W:5,2472,325457984,2472,147877879,manifest/2024.csv
