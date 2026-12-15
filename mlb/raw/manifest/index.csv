@@ -17,4 +17,5 @@ season,games,game_types,statsapi_captured,statsapi_bytes,savant_captured,savant_
 2003,2488,A:1|D:18|E:18|L:14|R:2431|W:6,2468,85296079,0,0,manifest/2003.csv
 2004,2482,A:1|D:16|E:17|L:14|R:2430|W:4,2462,87667296,0,0,manifest/2004.csv
 2005,2462,A:1|D:15|L:11|R:2431|W:4,2461,99361002,0,0,manifest/2005.csv
+2006,2970,A:1|D:14|E:33|L:11|R:2430|S:476|W:5,2459,111755934,0,0,manifest/2006.csv
 2024,2959,A:1|D:18|E:13|F:9|L:11|R:2430|S:472|W:5,2472,325457984,2472,147877879,manifest/2024.csv
