@@ -44,7 +44,7 @@ the manifest it writes is the work list both capture stages filter.
 
 ## Reading it without cloning
 
-The tree is ~465 MB, so a consumer should read per-game files over HTTP rather
+The tree is ~8.8 GB, so a consumer should read per-game files over HTTP rather
 than clone.
 
 **`mlb/raw/manifest/{season}.csv` is the source of truth for what exists** — one
@@ -76,16 +76,59 @@ e.g. `statsapi/2024/745444.json.gz` and `savant/2024/745444.csv.gz`.
 
 ## Coverage
 
-| season | scheduled | captured (statsapi) | captured (savant) | statsapi bytes | savant bytes |
-|---|---:|---:|---:|---:|---:|
-| 2024 | 2,959 | 2,472 | 2,472 | 325,457,984 | 147,877,879 |
+| season | scheduled | completed | captured (statsapi) | captured (savant) | statsapi bytes | savant bytes |
+|---|---:|---:|---:|---:|---:|---:|
+| 1988 | 2,117 | 2,116 | 2,116 | - | 96,897,571 | - |
+| 1989 | 2,121 | 2,120 | 2,120 | - | 97,551,552 | - |
+| 1990 | 2,120 | 2,119 | 2,119 | - | 98,618,979 | - |
+| 1991 | 2,124 | 2,123 | 2,123 | - | 97,917,148 | - |
+| 1992 | 2,126 | 2,125 | 2,125 | - | 94,462,586 | - |
+| 1993 | 2,288 | 2,287 | 2,287 | - | 101,061,967 | - |
+| 1994 | 1,601 | 1,600 | 1,600 | - | 66,892,502 | - |
+| 1995 | 2,049 | 2,048 | 2,048 | - | 87,538,615 | - |
+| 1996 | 2,300 | 2,299 | 2,299 | - | 95,962,784 | - |
+| 1997 | 2,301 | 2,300 | 2,300 | - | 91,003,257 | - |
+| 1998 | 2,463 | 2,462 | 2,462 | - | 93,237,361 | - |
+| 1999 | 2,461 | 2,459 | 2,459 | - | 83,314,434 | - |
+| 2000 | 2,502 | 2,495 | 2,460 | - | 82,589,110 | - |
+| 2001 | 2,585 | 2,464 | 2,464 | - | 82,754,033 | - |
+| 2002 | 2,479 | 2,460 | 2,460 | - | 82,871,081 | - |
+| 2003 | 2,488 | 2,468 | 2,468 | - | 85,296,079 | - |
+| 2004 | 2,482 | 2,462 | 2,462 | - | 87,667,296 | - |
+| 2005 | 2,462 | 2,461 | 2,461 | - | 99,361,002 | - |
+| 2006 | 2,970 | 2,459 | 2,459 | - | 111,755,934 | - |
+| 2007 | 2,956 | 2,459 | 2,459 | - | 138,877,021 | - |
+| 2008 | 2,959 | 2,460 | 2,460 | 2,460 | 174,518,882 | 95,161,282 |
+| 2009 | 3,034 | 2,460 | 2,460 | 2,460 | 182,904,978 | 97,949,326 |
+| 2010 | 2,965 | 2,462 | 2,462 | 2,462 | 194,408,192 | 97,783,482 |
+| 2011 | 2,985 | 2,467 | 2,467 | 2,467 | 194,680,371 | 97,672,406 |
+| 2012 | 2,981 | 2,467 | 2,467 | 2,467 | 194,066,693 | 97,184,276 |
+| 2013 | 3,020 | 2,469 | 2,469 | 2,469 | 194,144,186 | 97,651,977 |
+| 2014 | 2,949 | 2,462 | 2,462 | 2,462 | 193,814,325 | 96,798,077 |
+| 2015 | 2,969 | 2,465 | 2,465 | 2,465 | 215,260,825 | 105,157,259 |
+| 2016 | 2,967 | 2,463 | 2,463 | 2,463 | 217,736,721 | 108,897,479 |
+| 2017 | 3,020 | 2,468 | 2,468 | 2,468 | 312,688,490 | 128,326,845 |
+| 2018 | 2,969 | 2,464 | 2,464 | 2,464 | 314,591,912 | 127,690,864 |
+| 2019 | 2,965 | 2,466 | 2,466 | 2,466 | 316,786,024 | 129,122,654 |
+| 2020 | 1,300 | 951 | 951 | 951 | 123,896,455 | 49,848,239 |
+| 2021 | 2,885 | 2,466 | 2,466 | 2,466 | 322,182,299 | 128,789,959 |
+| 2022 | 2,752 | 2,470 | 2,470 | 2,470 | 320,894,966 | 128,463,636 |
+| 2023 | 2,963 | 2,471 | 2,471 | 2,471 | 324,633,635 | 138,053,140 |
+| 2024 | 2,959 | 2,472 | 2,472 | 2,472 | 325,457,984 | 147,877,879 |
+| 2025 | 2,961 | 2,477 | 2,477 | 2,477 | 326,136,556 | 149,395,568 |
+| 2026 | 2,960 | 2,469 | 2,469 | 2,469 | 322,348,485 | 144,079,809 |
+| **total** | **101,558** | **91,135** | **91,100** | **45,349** | **6,646,782,291** | **2,165,904,157** |
 
-Scheduled counts every game on the schedule feed including spring training
-(`S`: 472) and exhibitions (`E`: 13, `A`: 1); captured counts **completed**
-regular-season and postseason games (`R`, `D`, `L`, `W`, `F`), which is what the
-stages filter to. The gap is not loss.
+As of 2026-12-22. Scheduled counts every game on the schedule feed, which in most seasons
+includes spring training (`S`) and exhibitions (`E`, `A`). Completed counts the final
+regular-season and postseason games (`R`, `D`, `L`, `W`, `F`), which is what the stages filter
+to. Every completed game since 2008 has both files.
 
-2024 is the proof season. Earlier seasons backfill into this same tree.
+* Savant's pitch data starts in 2008, so earlier seasons have no Savant file.
+* 35 games from 2000 have an empty feed at the source, so they are not captured.
+* On 323 of the games since 2008 (the five shortest and 12 others in each season), Savant had
+  the same number of pitches as the Stats API feed in 286 and never fewer. Most of the extra
+  rows are the four `automatic_ball` rows of an intentional walk.
 
 ## Running a capture
 
