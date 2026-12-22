@@ -46,7 +46,7 @@ from what is on disk.
 ## Guards
 
 * **Nothing empty is ever persisted.** Stage 02 rejects a payload with no
-  `gamePk`, no `allPlays`, no boxscore teams, or under 20 KB canonical
+  `gamePk`, a game state other than `Final`, no `allPlays`, no boxscore teams, or under 20 KB canonical
   (`MIN_STATSAPI_BYTES`); stage 03 rejects a header-only slice. A rejection is
   counted and logged as `REFUSED`, the file is not written, and the stage exits
   non-zero — an uncaptured game stays visibly uncaptured rather than becoming a

@@ -31,6 +31,10 @@ def _validate(payload: object) -> Optional[str]:
         return "not a dict"
     if not payload.get("gamePk"):
         return "no gamePk"
+    # The schedule can say final while feed/live still serves the pregame or in-progress body. Saving
+    # that would freeze it: the file is on disk, so no later run asks again.
+    if ((payload.get("gameData") or {}).get("status") or {}).get("abstractGameState") != "Final":
+        return "not final"
     live = payload.get("liveData") or {}
     plays = (live.get("plays") or {}).get("allPlays") or []
     if not plays:

@@ -76,6 +76,9 @@ def test_runbook_lists_every_stage() -> None:
 # -------------------------------------------------------------- persist guards
 
 
+_FINAL = {"gameData": {"status": {"abstractGameState": "Final"}}}
+
+
 def _good_feed() -> dict:
     play = {
         "about": {"atBatIndex": 0},
@@ -83,6 +86,7 @@ def _good_feed() -> dict:
     }
     return {
         "gamePk": 746694,
+        **_FINAL,
         "liveData": {
             "plays": {"allPlays": [play] * 60},
             "boxscore": {"teams": {"home": {}, "away": {}}},
@@ -95,11 +99,12 @@ def _good_feed() -> dict:
     [
         ({}, "no gamePk"),
         ("not a dict", "not a dict"),
-        ({"gamePk": 1, "liveData": {"plays": {"allPlays": []}}}, "zero plays"),
+        ({"gamePk": 1, **_FINAL, "liveData": {"plays": {"allPlays": []}}}, "zero plays"),
         ({"messageNumber": 10, "message": "Object not found"}, "error body"),
         (
             {
                 "gamePk": 1,
+                **_FINAL,
                 "liveData": {"plays": {"allPlays": [{"a": 1}]}, "boxscore": {"teams": {}}},
             },
             "no teams",
@@ -108,6 +113,7 @@ def _good_feed() -> dict:
         (
             {
                 "gamePk": 1,
+                **_FINAL,
                 "liveData": {
                     "plays": {"allPlays": [{"a": 1}]},
                     "boxscore": {"teams": {"home": {}}},
@@ -121,6 +127,18 @@ def test_statsapi_guard_refuses_and_writes_nothing(tmp_path, payload, why) -> No
     out = tmp_path / "x.json.gz"
     assert core.persist_json(out, payload, statsapi._validate) is None, why
     assert not out.exists(), f"{why}: a rejected payload must leave NO file behind"
+
+
+def test_statsapi_guard_refuses_a_feed_that_is_not_final() -> None:
+    """The schedule said final, the feed was still the pregame body (849817), or had one play in (824785)."""
+    fixture = Path(__file__).parent / "fixtures" / "mlb_capture" / "849817_pregame.json.gz"
+    pregame = json.loads(gzip.decompress(fixture.read_bytes()))
+    assert pregame["gameData"]["status"]["abstractGameState"] == "Preview"
+    assert statsapi._validate(pregame) == "not final"
+
+    in_progress = _good_feed()
+    in_progress["gameData"] = {"status": {"abstractGameState": "Live"}}
+    assert statsapi._validate(in_progress) == "not final"
 
 
 def test_statsapi_guard_accepts_a_real_shaped_payload(tmp_path) -> None:
