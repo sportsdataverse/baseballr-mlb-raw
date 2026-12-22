@@ -1,0 +1,66 @@
+name: Savant backfill
+
+# Stage 03 for past seasons, by hand only. One season at a time, one request at a time,
+# SDV_MLB_RAW_SAVANT_SLEEP seconds apart. Files are pushed every 30 days of play, and a
+# season run again asks only for the days it still lacks. A season that ends with failed
+# days cancels the seasons after it: Savant is refusing or down, so stop asking.
+on:
+  workflow_dispatch:
+    inputs:
+      seasons:
+        description: 'JSON list, e.g. [2015, 2016]'
+        required: true
+      limit:
+        description: 'Days per season (blank = all)'
+        required: false
+        default: ''
+
+concurrency:
+  group: savant-backfill
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  season:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      max-parallel: 1
+      fail-fast: true
+      matrix:
+        season: ${{ fromJSON(inputs.seasons) }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          # not the ~6.5 GB of captured feeds: only the manifests and this season's own files
+          filter: blob:none
+          sparse-checkout: |
+            /python/
+            /scripts/
+            /pyproject.toml
+            /uv.lock
+            /mlb/raw/manifest/
+            /mlb/raw/savant/${{ matrix.season }}/
+          sparse-checkout-cone-mode: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v8.1.0
+        with:
+          python-version: '3.12'
+          cache-dependency-glob: uv.lock
+
+      - name: Install
+        run: uv sync --frozen --no-dev
+
+      - name: Capture
+        env:
+          SEASON: ${{ matrix.season }}
+          LIMIT: ${{ inputs.limit }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          bash scripts/run_mlb_03_savant_scrape.sh --season "$SEASON" \
+            --commit-every 30 --push ${LIMIT:+--limit "$LIMIT"}

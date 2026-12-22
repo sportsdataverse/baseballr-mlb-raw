@@ -42,6 +42,14 @@ from what is on disk.
 | `SDV_MLB_RAW_ROOT` | `<repo>/mlb/raw` | capture root; `--root` beats it. Set it to point the same code at a dedicated `mlb-raw` checkout |
 | `SDV_MLB_RAW_STATSAPI_SLEEP` | `0.15` | seconds between statsapi games |
 | `SDV_MLB_RAW_SAVANT_SLEEP` | `1.0` | seconds between Savant day pulls (Savant is the rate-sensitive one) |
+| `SDV_MLB_RAW_SAVANT_FAIL_SLEEP` | `30` | seconds to wait after a day that failed |
+
+## Backfilling Savant on GitHub
+
+`.github/workflows/savant_backfill.yml` runs stage 03 for the seasons it is given, by hand only: Actions >
+*Savant backfill* > *Run workflow*, `seasons` as a JSON list (`[2015, 2016]`), `limit` to try a few days first.
+One season at a time, one request at a time, pushed every 30 days of play. Run a season again to fetch only what it
+still lacks. A season with failed days turns red and the seasons after it do not start.
 
 ## Guards
 
@@ -51,6 +59,9 @@ from what is on disk.
   counted and logged as `REFUSED`, the file is not written, and the stage exits
   non-zero — an uncaptured game stays visibly uncaptured rather than becoming a
   zero-row file that looks captured.
+* **A failed Savant day is never an empty one.** An error, a dropped connection or a 200 that is not the CSV is logged
+  as `FAILED`, writes nothing and makes the stage exit non-zero; three in a row stop the run. A game with no rows on a
+  day that did answer is named in the log (`no rows on their day for [...]`), because not every park is tracked.
 * **Savant's 25,000-row cap is asserted, not assumed.** A 7-day window returns
   exactly 25,000 rows, silently truncated. A one-day window peaks at 4,777
   (2008-06-15, 16 games). Stage 03 fetches one day at a time and hard-stops if a
