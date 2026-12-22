@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import io
 import sys
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -36,6 +37,13 @@ import polars as pl
 from mlb_raw import core
 
 SEARCH_URL = "https://baseballsavant.mlb.com/statcast_search/csv"
+
+#: Failed days in a row that end a run: Savant is refusing or down, so stop asking.
+MAX_CONSECUTIVE_FAILURES = 3
+
+
+class SavantFetchError(RuntimeError):
+    """A day that could not be fetched: what Savant holds for it is unknown, not empty."""
 
 
 def _day_params(season: int, day: str) -> dict:
@@ -65,9 +73,14 @@ def fetch_day(season: int, day: str) -> pl.DataFrame:
     """
     from sportsdataverse.mlb.mlb_statcast_runtime import _get
 
-    text = _get(SEARCH_URL, _day_params(season, day))
+    try:
+        text = _get(SEARCH_URL, _day_params(season, day))
+    except Exception as e:  # any transport or status error: same answer, the day is unknown
+        raise SavantFetchError(f"{type(e).__name__}: {e}") from e
     if not isinstance(text, str) or "game_pk" not in text.split("\n", 1)[0]:
-        return pl.DataFrame()
+        # A refusal or notice page. Read as a day with no pitches, it would leave the
+        # day's games missing with nothing in the log.
+        raise SavantFetchError(f"not the CSV export: {str(text)[:120]!r}")
     df = pl.read_csv(io.StringIO(text), infer_schema_length=0)
     if df.height >= core.SAVANT_ROW_CAP:
         raise SystemExit(
@@ -97,9 +110,9 @@ def capture_day(
 ) -> "tuple[int, int]":
     """Fetch one day and write a slice per wanted game. Returns (written, refused)."""
     df = fetch_day(season, day)
+    core.pace("SDV_MLB_RAW_SAVANT_SLEEP", 1.0)
     if df.height == 0:
         return 0, 0
-    core.pace("SDV_MLB_RAW_SAVANT_SLEEP", 1.0)
 
     written = refused = 0
     covered = 0
@@ -152,7 +165,9 @@ def run(
     limit: Optional[int] = None,
     force: bool = False,
     commit_every: int = 0,
+    push: bool = False,
 ) -> int:
+    """Capture ``season``; returns the refused slices plus the days that failed."""
     manifest = core.read_manifest(root, season)
     if not manifest:
         raise SystemExit(f"no manifest for {season} -- run stage 01 first")
@@ -177,28 +192,68 @@ def run(
     todo = core.head(todo, limit)
     print(f"savant {season}: {len(todo)} days to fetch ({len(wanted)} games in scope)", flush=True)
 
-    written = refused = 0
+    def save(through: str) -> None:
+        core.write_manifest(root, season, manifest.values())
+        core.refresh_index(root)
+        if not commit_every:
+            return
+        committed = core.git_commit(
+            root,
+            [
+                root / "savant" / str(season),
+                core.manifest_path(root, season),
+                core.index_path(root),
+            ],
+            f"data(mlb-raw): savant per-pitch {season} (through {through})",
+        )
+        if committed and push:
+            core.git_push(root)
+
+    written = refused = in_a_row = 0
+    asked: "list[str]" = []
+    failed: "list[str]" = []
     for i, day in enumerate(todo, 1):
-        w, x = capture_day(root, season, day, manifest, wanted, force=force)
+        t0 = time.monotonic()
+        try:
+            w, x = capture_day(root, season, day, manifest, wanted, force=force)
+        except SavantFetchError as e:
+            # Nothing is written, so the day stays outstanding and the next run asks again.
+            failed.append(day)
+            in_a_row += 1
+            print(f"  [{i}/{len(todo)}] {day}: FAILED {e}", flush=True)
+            if in_a_row >= MAX_CONSECUTIVE_FAILURES:
+                print(f"savant {season}: {in_a_row} failed days in a row, stopping", flush=True)
+                break
+            core.pace("SDV_MLB_RAW_SAVANT_FAIL_SLEEP", 30.0)
+            continue
+        asked.append(day)
+        in_a_row = 0
         written += w
         refused += x
-        print(f"  [{i}/{len(todo)}] {day}: +{w} games (refused {x}) total={written}", flush=True)
+        took = time.monotonic() - t0
+        print(
+            f"  [{i}/{len(todo)}] {day}: +{w} games (refused {x}) total={written} {took:.1f}s",
+            flush=True,
+        )
         if commit_every and i % commit_every == 0:
-            core.write_manifest(root, season, manifest.values())
-            core.refresh_index(root)
-            core.git_commit(
-                root,
-                [
-                    root / "savant" / str(season),
-                    core.manifest_path(root, season),
-                    core.index_path(root),
-                ],
-                f"data(mlb-raw): savant per-pitch {season} (through {day})",
-            )
-    core.write_manifest(root, season, manifest.values())
-    core.refresh_index(root)
-    print(f"savant {season}: games written={written} refused={refused}", flush=True)
-    return refused
+            save(day)
+    if asked:
+        save(asked[-1])
+    absent = sorted(
+        p
+        for day in asked
+        for p in days[day]
+        if not core.already_captured(core.savant_path(root, season, p))
+    )
+    if absent:
+        # Said, not failed: a park without tracking has no rows to give.
+        print(f"savant {season}: no rows on their day for {absent}", flush=True)
+    print(
+        f"savant {season}: games written={written} refused={refused} "
+        f"absent={len(absent)} failed_days={failed}",
+        flush=True,
+    )
+    return refused + len(failed)
 
 
 def main(argv: "Optional[list[str]]" = None) -> int:
@@ -213,19 +268,26 @@ def main(argv: "Optional[list[str]]" = None) -> int:
     )
     ap.add_argument("--force", action="store_true")
     ap.add_argument(
-        "--commit-every", type=int, default=0, help="git-commit every N days (0 = only at the end)"
+        "--commit-every",
+        type=core.nonneg_int,
+        default=0,
+        help="git-commit every N days and at the end (0 = never commit)",
     )
+    ap.add_argument("--push", action="store_true", help="push after each commit")
     a = ap.parse_args(argv)
+    if a.push and not a.commit_every:
+        ap.error("--push needs --commit-every")
     root = core.raw_root(a.root)
-    refused = run(
+    problems = run(
         a.season,
         root,
         game_types=tuple(t.strip() for t in a.game_types.split(",") if t.strip()),
         limit=a.limit,
         force=a.force,
         commit_every=a.commit_every,
+        push=a.push,
     )
-    return 1 if refused else 0
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -11,6 +11,7 @@ import gzip
 import importlib
 import json
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -251,3 +252,102 @@ def test_limit_zero_means_zero_and_negative_is_rejected() -> None:
     assert core.nonneg_int("3") == 3
     with pytest.raises(Exception):
         core.nonneg_int("-1")
+
+
+# ---------------------------------------------------------------- stage 03 runs
+
+SAVANT_DAY = (
+    Path(__file__).parent / "fixtures" / "mlb_capture" / "savant_2024-07-04.csv"
+).read_text(encoding="utf-8")
+
+
+def _season(root, games) -> None:
+    core.write_manifest(
+        root,
+        2024,
+        [
+            {"game_pk": pk, "game_date": day, "season": 2024, "game_type": "R", "status_code": "F"}
+            for pk, day in games
+        ],
+    )
+
+
+def _serve(monkeypatch, answers) -> "list[str]":
+    """``_get`` answering per day; an exception is raised, a missing day fails the test."""
+    asked: "list[str]" = []
+
+    def get(url, params):
+        asked.append(params["game_date_gt"])
+        a = answers[params["game_date_gt"]]
+        if isinstance(a, Exception):
+            raise a
+        return a
+
+    monkeypatch.setattr("sportsdataverse.mlb.mlb_statcast_runtime._get", get)
+    monkeypatch.setenv("SDV_MLB_RAW_SAVANT_SLEEP", "0")
+    monkeypatch.setenv("SDV_MLB_RAW_SAVANT_FAIL_SLEEP", "0")
+    return asked
+
+
+def test_savant_failed_day_is_reported_and_asked_again(tmp_path, monkeypatch, capsys) -> None:
+    """An HTML page with a 200 used to read as a day without pitches: exit 0, games missing."""
+    _season(tmp_path, [(744834, "2024-07-04"), (744912, "2024-07-04"), (1, "2024-07-05")])
+    _serve(monkeypatch, {"2024-07-04": SAVANT_DAY, "2024-07-05": "<html>Access Denied</html>"})
+    assert savant.main(["--season", "2024", "--root", str(tmp_path)]) == 1
+    assert "failed_days=['2024-07-05']" in capsys.readouterr().out
+    got = core.read_manifest(tmp_path, 2024)
+    assert [got[p]["savant_rows"] for p in (744834, 744912, 1)] == ["40", "40", ""]
+
+    asked = _serve(monkeypatch, {"2024-07-05": ConnectionError("reset")})
+    assert savant.main(["--season", "2024", "--root", str(tmp_path)]) == 1
+    assert asked == ["2024-07-05"], "only the failed day is asked again"
+
+
+def test_savant_stops_after_three_failed_days_in_a_row(tmp_path, monkeypatch) -> None:
+    days = [f"2024-07-0{d}" for d in range(1, 7)]
+    _season(tmp_path, list(enumerate(days, 1)))
+    asked = _serve(monkeypatch, {d: ConnectionError("refused") for d in days})
+    assert savant.main(["--season", "2024", "--root", str(tmp_path)]) == 1
+    assert asked == days[: savant.MAX_CONSECUTIVE_FAILURES]
+
+
+def test_savant_names_a_game_with_no_rows(tmp_path, monkeypatch, capsys) -> None:
+    _season(tmp_path, [(744834, "2024-07-04"), (744912, "2024-07-04"), (999, "2024-07-04")])
+    _serve(monkeypatch, {"2024-07-04": SAVANT_DAY})
+    assert savant.main(["--season", "2024", "--root", str(tmp_path)]) == 0
+    assert "no rows on their day for [999]" in capsys.readouterr().out
+
+
+def _git(cwd, *args) -> str:
+    who = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+    return subprocess.run(
+        ["git", *who, *args], cwd=cwd, check=True, capture_output=True, text=True
+    ).stdout
+
+
+def test_savant_commits_the_last_days_and_pushes_over_a_newer_remote(tmp_path, monkeypatch) -> None:
+    """A run used to leave the days after its last full batch uncommitted."""
+    for k in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{k}_NAME", "t")
+        monkeypatch.setenv(f"GIT_{k}_EMAIL", "t@example.com")
+    monkeypatch.setattr(core.time, "sleep", lambda s: None)
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", "remote")
+    _git(tmp_path, "clone", "-q", "remote", "a")
+    root = tmp_path / "a" / "mlb" / "raw"
+    _season(root, [(744834, "2024-07-04"), (744912, "2024-07-04")])
+    _git(tmp_path / "a", "checkout", "-q", "-B", "main")
+    _git(tmp_path / "a", "add", "mlb")
+    _git(tmp_path / "a", "commit", "-q", "-m", "manifest")
+    _git(tmp_path / "a", "push", "-q", "origin", "main")
+    _git(tmp_path, "clone", "-q", "remote", "b")
+    (tmp_path / "b" / "other.txt").write_text("x")
+    _git(tmp_path / "b", "add", "other.txt")
+    _git(tmp_path / "b", "commit", "-q", "-m", "someone else")
+    _git(tmp_path / "b", "push", "-q", "origin", "main")
+
+    _serve(monkeypatch, {"2024-07-04": SAVANT_DAY})
+    args = ["--season", "2024", "--root", str(root), "--commit-every", "30", "--push"]
+    assert savant.main(args) == 0
+    files = _git(tmp_path / "remote", "ls-tree", "-r", "--name-only", "main").split()
+    assert "other.txt" in files
+    assert "mlb/raw/savant/2024/744834.csv.gz" in files

@@ -303,3 +303,24 @@ def git_commit(root: Path, paths: "list[Path]", message: str) -> bool:
         return False  # nothing staged -> nothing changed
     subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", message], check=True)
     return True
+
+
+def git_push(root: Path, tries: int = 3) -> None:
+    """Push the branch, rebasing on the remote when someone else pushed first."""
+
+    def git(*args: str) -> "subprocess.CompletedProcess[str]":
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+
+    branch = git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    for attempt in range(1, tries + 1):
+        r = git("push", "-q", "origin", f"HEAD:{branch}")
+        if r.returncode == 0:
+            return
+        print(f"push {attempt}/{tries} failed: {r.stderr.strip()[-300:]}", flush=True)
+        if attempt < tries:
+            time.sleep(5 * attempt)
+            r = git("pull", "-q", "--rebase", "--autostash", "origin", branch)
+            if r.returncode:
+                git("rebase", "--abort")
+                break
+    raise SystemExit("git push failed; the commits are on this machine only")
