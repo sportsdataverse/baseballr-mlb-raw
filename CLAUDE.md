@@ -11,7 +11,7 @@ reintroduce polars pipelines, model code, or `publish.py` here.
 python/mlb_raw/            capture package (core, schedule, statsapi, savant)
 python/mlb_raw_0N_*.py     numbered stage shims -- the entry points
 scripts/run_mlb_0N_*.sh    launchers (source scripts/_env.sh, tee to logs/)
-mlb/raw/                   the committed capture tree (~465 MB)
+mlb/raw/                   the committed capture tree (~8.8 GB)
 tests/                     offline; transports are injected, never live
 RUNBOOK.md                 operator guide -- stage order, flags, recovery
 docs/mlb-raw-layer.md      capture contract, validators, reshape contract
