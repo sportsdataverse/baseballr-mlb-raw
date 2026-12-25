@@ -1,0 +1,136 @@
+name: Season capture
+
+# Stages 01 to 03 for the season being played: refresh the schedule, then save every final game
+# that is at least SETTLE_DAYS old and not on disk yet. Both sources still correct a game in the
+# days after it, and a saved game is not asked for again, so the job waits instead of saving each
+# game twice (one season is about 0.5 GB).
+#
+# DISPATCH-ONLY until the owner approves the schedule below. Weekly, not daily: every run commits a
+# new ~650 KB schedule file, and nothing reads a season from here before it has finished.
+#
+# `dry_run` captures into a scratch folder, commits nothing, and says how many games came out
+# byte for byte as they are stored.
+on:
+  workflow_dispatch:
+    inputs:
+      season:
+        description: 'Calendar year (blank = this year)'
+        required: false
+        default: ''
+      limit:
+        description: 'Games (stage 02) and days (stage 03) at most, blank = all'
+        required: false
+        default: ''
+      dry_run:
+        description: 'Capture into a scratch folder and commit nothing'
+        required: false
+        type: boolean
+        default: false
+  # Tuesdays 12:00 UTC, April to November. Enable only after the owner approves it.
+  # schedule:
+  #   - cron: '0 12 * 4-11 2'
+
+# Shared with savant_backfill.yml: one run at a time asks Savant and pushes here.
+concurrency:
+  group: savant-backfill
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  SETTLE_DAYS: '7'
+
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Pick the season
+        env:
+          SEASON_INPUT: ${{ inputs.season }}
+        run: |
+          SEASON="${SEASON_INPUT:-$(date -u +%Y)}"
+          [[ "$SEASON" =~ ^[0-9]{4}$ ]] || { echo "not a season: $SEASON"; exit 1; }
+          echo "SEASON=$SEASON" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          # not the ~8.8 GB of captured files: only the manifests and this season's own
+          filter: blob:none
+          sparse-checkout: |
+            /python/
+            /scripts/
+            /pyproject.toml
+            /uv.lock
+            /mlb/raw/manifest/
+            /mlb/raw/schedule/${{ env.SEASON }}.json.gz
+            /mlb/raw/statsapi/${{ env.SEASON }}/
+            /mlb/raw/savant/${{ env.SEASON }}/
+          sparse-checkout-cone-mode: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v8.1.0
+        with:
+          python-version: '3.12'
+          cache-dependency-glob: uv.lock
+
+      - name: Install
+        run: uv sync --frozen --no-dev
+
+      - name: Where to write
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if [ "$DRY_RUN" = true ]; then
+            echo "SDV_MLB_RAW_ROOT=$RUNNER_TEMP/raw" >> "$GITHUB_ENV"
+          else
+            {
+              echo "SAVE_SCHEDULE=--commit --push"
+              echo "SAVE_GAMES=--commit-every 200 --push"
+              echo "SAVE_DAYS=--commit-every 30 --push"
+            } >> "$GITHUB_ENV"
+          fi
+
+      # SAVE_* are unquoted on purpose: each holds several flags, or nothing.
+      - name: 01 schedule and manifest
+        id: schedule
+        run: bash scripts/run_mlb_01_schedule_scrape.sh --season "$SEASON" --force $SAVE_SCHEDULE
+
+      - name: 02 Stats API feeds
+        env:
+          LIMIT: ${{ inputs.limit }}
+        run: |
+          bash scripts/run_mlb_02_statsapi_scrape.sh --season "$SEASON" --min-age-days "$SETTLE_DAYS" \
+            $SAVE_GAMES ${LIMIT:+--limit "$LIMIT"}
+
+      # One source being down must not cost the other its week.
+      - name: 03 Savant pitches
+        if: ${{ !cancelled() && steps.schedule.outcome == 'success' }}
+        env:
+          LIMIT: ${{ inputs.limit }}
+        run: |
+          bash scripts/run_mlb_03_savant_scrape.sh --season "$SEASON" --min-age-days "$SETTLE_DAYS" \
+            $SAVE_DAYS ${LIMIT:+--limit "$LIMIT"}
+
+      - name: Compare the scratch capture with the stored files
+        if: ${{ !cancelled() && inputs.dry_run }}
+        run: |
+          PYTHONPATH=python .venv/bin/python - <<'PY'
+          import os
+          from pathlib import Path
+          from mlb_raw import core
+
+          season = int(os.environ["SEASON"])
+          stored = core.read_manifest(Path("mlb/raw"), season)
+          fresh = core.read_manifest(core.raw_root(), season)
+          for surface in ("statsapi", "savant"):
+              got = {pk: r for pk, r in fresh.items() if r[f"{surface}_sha256"]}
+              held = {pk for pk in got if stored.get(pk, {}).get(f"{surface}_sha256")}
+              same = {pk for pk in held if stored[pk][f"{surface}_sha256"] == got[pk][f"{surface}_sha256"]}
+              print(f"{surface} {season}: captured={len(got)} stored={len(held)} "
+                    f"identical={len(same)} differ={sorted(held - same)}")
+          PY

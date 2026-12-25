@@ -44,6 +44,20 @@ from what is on disk.
 | `SDV_MLB_RAW_SAVANT_SLEEP` | `1.0` | seconds between Savant day pulls (Savant is the rate-sensitive one) |
 | `SDV_MLB_RAW_SAVANT_FAIL_SLEEP` | `30` | seconds to wait after a day that failed |
 
+## Capturing the season being played, on GitHub
+
+`.github/workflows/season_capture.yml` runs stages 01 to 03 for this year (or `season`): it refreshes the schedule, then
+saves every final game that is at least 7 days old and not on disk yet, and pushes. By hand only for now (Actions >
+*Season capture*); its weekly schedule is in the file, commented out, until the owner turns it on.
+
+* **Why 7 days:** both sources still correct a game in the days after it, and a saved game is not asked for again
+  (`--min-age-days`, 0 by default on a hand run).
+* **A missed week costs nothing:** the next run takes every game that is still missing.
+* **Red** means a game or a day failed or was refused; the log names it, and the next run asks again. Three failures in a
+  row end that stage. One source being down does not stop the other.
+* **`dry_run`** captures into a scratch folder, commits nothing, and prints how many games came out byte for byte as they
+  are stored. Try it with `season` 2026 and `limit` 3.
+
 ## Backfilling Savant on GitHub
 
 `.github/workflows/savant_backfill.yml` runs stage 03 for the seasons it is given, by hand only: Actions >
@@ -59,6 +73,8 @@ still lacks. A season with failed days turns red and the seasons after it do not
   counted and logged as `REFUSED`, the file is not written, and the stage exits
   non-zero — an uncaptured game stays visibly uncaptured rather than becoming a
   zero-row file that looks captured.
+* **A failed Stats API request is never a refused game.** The client answers `{}` for a 403 or a 5xx; stage 02 logs that
+  as `FAILED`, goes on, and stops after three in a row.
 * **A failed Savant day is never an empty one.** An error, a dropped connection or a 200 that is not the CSV is logged
   as `FAILED`, writes nothing and makes the stage exit non-zero; three in a row stop the run. A game with no rows on a
   day that did answer is named in the log (`no rows on their day for [...]`), because not every park is tracked.

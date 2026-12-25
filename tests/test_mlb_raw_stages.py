@@ -8,14 +8,16 @@ wiring tests mirror ``test_stage_numbering.py`` for the NCAA stages.
 from __future__ import annotations
 
 import gzip
+import hashlib
 import importlib
 import json
 import re
 import subprocess
+from datetime import date
 from pathlib import Path
 
 import pytest
-from mlb_raw import core, savant, statsapi
+from mlb_raw import core, savant, schedule, statsapi
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -254,6 +256,14 @@ def test_limit_zero_means_zero_and_negative_is_rejected() -> None:
         core.nonneg_int("-1")
 
 
+def test_settled_counts_whole_days_back_from_today() -> None:
+    today = date(2027, 4, 13)
+    assert core.settled({"game_date": "2027-04-06"}, 7, today)
+    assert not core.settled({"game_date": "2027-04-07"}, 7, today)
+    assert core.settled({"game_date": "2027-04-13"}, 0, today)
+    assert not core.settled({"game_date": ""}, 7, today)
+
+
 # ---------------------------------------------------------------- stage 03 runs
 
 SAVANT_DAY = (
@@ -351,3 +361,95 @@ def test_savant_commits_the_last_days_and_pushes_over_a_newer_remote(tmp_path, m
     files = _git(tmp_path / "remote", "ls-tree", "-r", "--name-only", "main").split()
     assert "other.txt" in files
     assert "mlb/raw/savant/2024/744834.csv.gz" in files
+
+
+# ---------------------------------------------------------------- in-season runs
+
+
+def _stored_feed() -> dict:
+    """A feed that is still big enough once gzipped to count as captured on the next run."""
+    pad = "".join(hashlib.sha256(bytes([i % 256, i // 256])).hexdigest() for i in range(400))
+    return {**_good_feed(), "pad": pad}
+
+
+def _feeds(monkeypatch, answers) -> "list[int]":
+    """``mlb_pbp_live`` answering per game; an exception is raised."""
+    asked: "list[int]" = []
+
+    def live(game_pk, **kwargs):
+        asked.append(game_pk)
+        a = answers[game_pk]
+        if isinstance(a, Exception):
+            raise a
+        return a
+
+    monkeypatch.setattr("sportsdataverse.mlb.mlb_api_extra.mlb_pbp_live", live)
+    monkeypatch.setenv("SDV_MLB_RAW_STATSAPI_SLEEP", "0")
+    return asked
+
+
+def test_statsapi_failed_game_is_reported_and_asked_again(tmp_path, monkeypatch, capsys) -> None:
+    """``{}`` is what the client answers for a 403; an exception used to lose the whole run."""
+    _season(tmp_path, [(1, "2024-07-04"), (2, "2024-07-05"), (3, "2024-07-06")])
+    _feeds(monkeypatch, {1: _stored_feed(), 2: {}, 3: ConnectionError("reset")})
+    assert statsapi.main(["--season", "2024", "--root", str(tmp_path)]) == 1
+    assert "captured=1 refused=0 failed=[2, 3]" in capsys.readouterr().out
+    got = core.read_manifest(tmp_path, 2024)
+    assert [bool(got[p]["statsapi_path"]) for p in (1, 2, 3)] == [True, False, False]
+
+    asked = _feeds(monkeypatch, {2: _stored_feed(), 3: _stored_feed()})
+    assert statsapi.main(["--season", "2024", "--root", str(tmp_path)]) == 0
+    assert asked == [2, 3], "only the failed games are asked again"
+
+
+def test_statsapi_stops_after_three_failed_games_in_a_row(tmp_path, monkeypatch) -> None:
+    _season(tmp_path, [(pk, "2024-07-04") for pk in range(1, 7)])
+    asked = _feeds(monkeypatch, {pk: {} for pk in range(1, 7)})
+    assert statsapi.main(["--season", "2024", "--root", str(tmp_path)]) == 1
+    assert asked == [1, 2, 3]
+
+
+def test_both_stages_leave_out_games_that_are_not_settled(tmp_path, monkeypatch) -> None:
+    _season(tmp_path, [(744834, "2024-07-04"), (744912, "2024-07-04"), (3, "2024-07-05")])
+
+    class Clock(core.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2024, 7, 11, 12, tzinfo=tz)
+
+    monkeypatch.setattr(core, "datetime", Clock)
+    args = ["--season", "2024", "--root", str(tmp_path), "--min-age-days", "7"]
+    games = _feeds(monkeypatch, {744834: _stored_feed(), 744912: _stored_feed()})
+    days = _serve(monkeypatch, {"2024-07-04": SAVANT_DAY})
+    assert statsapi.main(args) == 0 and savant.main(args) == 0
+    assert games == [744834, 744912]
+    assert days == ["2024-07-04"]
+
+
+def test_schedule_and_statsapi_commit_and_push(tmp_path, monkeypatch) -> None:
+    for k in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{k}_NAME", "t")
+        monkeypatch.setenv(f"GIT_{k}_EMAIL", "t@example.com")
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", "remote")
+    _git(tmp_path, "clone", "-q", "remote", "a")
+    _git(tmp_path / "a", "checkout", "-q", "-B", "main")
+    root = tmp_path / "a" / "mlb" / "raw"
+    feed = _stored_feed()
+    game = {"gamePk": 746694, "gameType": "R", "officialDate": "2024-07-06"}
+    game["status"] = {"codedGameState": "F"}
+    monkeypatch.setattr(
+        "sportsdataverse.mlb.mlb_api_extra.mlb_schedule", lambda **k: {"dates": [{"games": [game]}]}
+    )
+    _feeds(monkeypatch, {746694: feed})
+    base = ["--season", "2024", "--root", str(root)]
+    assert schedule.main([*base, "--force", "--commit", "--push"]) == 0
+    assert statsapi.main([*base, "--commit-every", "200", "--push"]) == 0
+    files = _git(tmp_path / "remote", "ls-tree", "-r", "--name-only", "main").split()
+    assert "mlb/raw/schedule/2024.json.gz" in files
+    assert "mlb/raw/statsapi/2024/746694.json.gz" in files
+
+    # a second run finds nothing new and makes no commit
+    before = _git(tmp_path / "remote", "rev-parse", "main")
+    assert schedule.main([*base, "--force", "--commit", "--push"]) == 0
+    assert statsapi.main([*base, "--commit-every", "200", "--push"]) == 0
+    assert _git(tmp_path / "remote", "rev-parse", "main") == before
