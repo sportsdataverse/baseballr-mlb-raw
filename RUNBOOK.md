@@ -55,8 +55,8 @@ saves every final game that is at least 7 days old and not on disk yet, and push
 * **A missed week costs nothing:** the next run takes every game that is still missing.
 * **Red** means a game or a day failed or was refused; the log names it, and the next run asks again. Three failures in a
   row end that stage. One source being down does not stop the other.
-* **`dry_run`** captures into a scratch folder, commits nothing, and prints how many games came out byte for byte as they
-  are stored. Try it with `season` 2026 and `limit` 3.
+* **`dry_run`** captures into a scratch folder, commits nothing, and compares each game with the stored one
+  (`scripts/compare_capture.py`): same bytes, same rows in another order, or which values changed. Try it with `season` 2026 and `limit` 3.
 
 ## Backfilling Savant on GitHub
 
