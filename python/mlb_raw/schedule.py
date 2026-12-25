@@ -113,17 +113,22 @@ def main(argv: "Optional[list[str]]" = None) -> int:
     ap.add_argument(
         "--commit", action="store_true", help="git-commit the schedule + manifest when done"
     )
+    ap.add_argument("--push", action="store_true", help="push the commit")
     a = ap.parse_args(argv)
+    if a.push and not a.commit:
+        ap.error("--push needs --commit")
 
     root = core.raw_root(a.root)
     sched_p, man_p, n = build(a.season, root, force=a.force)
     print(f"season {a.season}: schedule={sched_p} manifest={man_p} games={n}")
     if a.commit:
-        core.git_commit(
+        committed = core.git_commit(
             root,
             [sched_p, man_p, core.index_path(root)],
             f"data(mlb-raw): schedule + manifest for {a.season} ({n} games)",
         )
+        if committed and a.push:
+            core.git_push(root)
     return 0
 
 

@@ -38,8 +38,7 @@ from mlb_raw import core
 
 SEARCH_URL = "https://baseballsavant.mlb.com/statcast_search/csv"
 
-#: Failed days in a row that end a run: Savant is refusing or down, so stop asking.
-MAX_CONSECUTIVE_FAILURES = 3
+MAX_CONSECUTIVE_FAILURES = core.MAX_CONSECUTIVE_FAILURES
 
 
 class SavantFetchError(RuntimeError):
@@ -163,6 +162,7 @@ def run(
     *,
     game_types: "tuple[str, ...]" = core.DEFAULT_GAME_TYPES,
     limit: Optional[int] = None,
+    min_age_days: int = 0,
     force: bool = False,
     commit_every: int = 0,
     push: bool = False,
@@ -174,7 +174,9 @@ def run(
     wanted = {
         int(r["game_pk"])
         for r in manifest.values()
-        if r["game_type"] in game_types and r["status_code"] == "F"
+        if r["game_type"] in game_types
+        and r["status_code"] == "F"
+        and core.settled(r, min_age_days)
     }
     days: "dict[str, list[int]]" = {}
     for r in manifest.values():
@@ -266,6 +268,12 @@ def main(argv: "Optional[list[str]]" = None) -> int:
     ap.add_argument(
         "--limit", type=core.nonneg_int, default=None, help="stop after N days (chunked runs)"
     )
+    ap.add_argument(
+        "--min-age-days",
+        type=core.nonneg_int,
+        default=0,
+        help="leave out games played less than N days ago (default 0 = every final game)",
+    )
     ap.add_argument("--force", action="store_true")
     ap.add_argument(
         "--commit-every",
@@ -283,6 +291,7 @@ def main(argv: "Optional[list[str]]" = None) -> int:
         root,
         game_types=tuple(t.strip() for t in a.game_types.split(",") if t.strip()),
         limit=a.limit,
+        min_age_days=a.min_age_days,
         force=a.force,
         commit_every=a.commit_every,
         push=a.push,

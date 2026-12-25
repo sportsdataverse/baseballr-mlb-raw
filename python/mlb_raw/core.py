@@ -26,6 +26,7 @@ import json
 import os
 import subprocess
 import time
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
@@ -67,6 +68,9 @@ MIN_STATSAPI_BYTES = 20_000
 #: busiest single day measured is 4,777 rows (2008-06-15, 16 games), so a
 #: one-day window has ~5x headroom -- but assert it rather than assume it.
 SAVANT_ROW_CAP = 25_000
+
+#: Failed requests in a row that end a run: the source is refusing or down, so stop asking.
+MAX_CONSECUTIVE_FAILURES = 3
 
 
 # --------------------------------------------------------------------- paths
@@ -136,6 +140,21 @@ def outstanding(root: Path, row: "dict", surface: str, path: Path) -> bool:
     recorded file is gone instead of silently treating it as done.
     """
     return not (row.get(f"{surface}_path") and already_captured(path))
+
+
+def settled(row: "dict", min_age_days: int, today: Optional[date] = None) -> bool:
+    """True when the game is at least ``min_age_days`` old (UTC), or no age is asked for.
+
+    A captured game is never asked for again, and both sources still correct a game in the days
+    after it (official scoring changes, late Statcast values). An in-season run waits them out,
+    instead of freezing the first version or storing every game twice.
+    """
+    if min_age_days <= 0:
+        return True
+    if not row.get("game_date"):
+        return False
+    today = today or datetime.now(timezone.utc).date()
+    return date.fromisoformat(row["game_date"]) <= today - timedelta(days=min_age_days)
 
 
 def head(items: "list", limit: Optional[int]) -> "list":

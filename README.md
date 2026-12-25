@@ -140,6 +140,9 @@ bash scripts/run_mlb_02_statsapi_scrape.sh --season 2024
 bash scripts/run_mlb_03_savant_scrape.sh   --season 2024
 ```
 
+On GitHub, `season_capture.yml` runs all three for the season being played and
+`savant_backfill.yml` runs stage 03 for past ones. Both are started by hand.
+
 Every stage is **resumable and idempotent**. Resume is presence-based: a game is
 outstanding when its file is missing or too small on disk, so an interrupted run
 is restarted by re-running the same command — there is no checkpoint file to
