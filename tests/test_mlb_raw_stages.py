@@ -7,9 +7,12 @@ wiring tests mirror ``test_stage_numbering.py`` for the NCAA stages.
 
 from __future__ import annotations
 
+import csv
 import gzip
 import hashlib
 import importlib
+import importlib.util
+import io
 import json
 import re
 import subprocess
@@ -453,3 +456,47 @@ def test_schedule_and_statsapi_commit_and_push(tmp_path, monkeypatch) -> None:
     assert schedule.main([*base, "--force", "--commit", "--push"]) == 0
     assert statsapi.main([*base, "--commit-every", "200", "--push"]) == 0
     assert _git(tmp_path / "remote", "rev-parse", "main") == before
+
+
+# ---------------------------------------------------------------- compare_capture.py
+
+
+def _compare_module():
+    spec = importlib.util.spec_from_file_location(
+        "compare_capture", REPO / "scripts" / "compare_capture.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_compare_tells_a_new_row_order_from_a_changed_value(tmp_path) -> None:
+    head, *rows = SAVANT_DAY.strip().split("\n")
+    pk = head.split(",").index("game_pk")
+    one = [r for r in csv.reader(rows) if r[pk] == "744834"]
+    speed = head.split(",").index("release_speed")
+
+    def write(root, game_pk, games) -> None:
+        buf = io.StringIO()
+        csv.writer(buf, lineterminator="\n").writerows([head.split(","), *games])
+        core.persist_text(core.savant_path(root, 2024, game_pk), buf.getvalue(), lambda t: None)
+
+    revised = [list(r) for r in one]
+    revised[0][speed] = "1.0"
+    for game_pk, fresh in ((1, one), (2, one[::-1]), (3, revised), (4, one[1:])):
+        write(tmp_path / "stored", game_pk, one)
+        write(tmp_path / "fresh", game_pk, fresh)
+    write(tmp_path / "fresh", 5, one)
+    for name, status in (("stored", "Final"), ("fresh", "Game Over")):
+        feed = {"gamePk": 1, "players": {"ID7": {"age": 30}}, "plays": [{"d": status}] * 2}
+        core.persist_json(core.statsapi_path(tmp_path / name, 2024, 1), feed, lambda o: None)
+
+    got = _compare_module().compare(2024, tmp_path / "fresh", tmp_path / "stored")
+    assert got["savant"]["games"] == {
+        "identical": 1,
+        "only_reordered": 1,
+        "values_changed": 2,
+        "not_stored": 1,
+    }
+    assert got["savant"]["changes"] == {"release_speed": 1, "<row only stored>": 1}
+    assert got["statsapi"] == {"games": {"values_changed": 1}, "changes": {".plays[].d": 2}}

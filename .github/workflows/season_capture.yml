@@ -8,8 +8,8 @@ name: Season capture
 # DISPATCH-ONLY until the owner approves the schedule below. Weekly, not daily: every run commits a
 # new ~650 KB schedule file, and nothing reads a season from here before it has finished.
 #
-# `dry_run` captures into a scratch folder, commits nothing, and says how many games came out
-# byte for byte as they are stored.
+# `dry_run` captures into a scratch folder, commits nothing, and compares each game with the stored
+# one (scripts/compare_capture.py): same bytes, same rows in another order, or which values changed.
 on:
   workflow_dispatch:
     inputs:
@@ -118,19 +118,4 @@ jobs:
 
       - name: Compare the scratch capture with the stored files
         if: ${{ !cancelled() && inputs.dry_run }}
-        run: |
-          PYTHONPATH=python .venv/bin/python - <<'PY'
-          import os
-          from pathlib import Path
-          from mlb_raw import core
-
-          season = int(os.environ["SEASON"])
-          stored = core.read_manifest(Path("mlb/raw"), season)
-          fresh = core.read_manifest(core.raw_root(), season)
-          for surface in ("statsapi", "savant"):
-              got = {pk: r for pk, r in fresh.items() if r[f"{surface}_sha256"]}
-              held = {pk for pk in got if stored.get(pk, {}).get(f"{surface}_sha256")}
-              same = {pk for pk in held if stored[pk][f"{surface}_sha256"] == got[pk][f"{surface}_sha256"]}
-              print(f"{surface} {season}: captured={len(got)} stored={len(held)} "
-                    f"identical={len(same)} differ={sorted(held - same)}")
-          PY
+        run: .venv/bin/python scripts/compare_capture.py "$SEASON" "$SDV_MLB_RAW_ROOT"
