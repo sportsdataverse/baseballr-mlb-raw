@@ -260,7 +260,7 @@ The code behind them is in `python/mlb_raw/`.
 uv sync --frozen --dev
 uv run --no-sync pytest -q                 # offline: no test calls a source
 uv run --no-sync ruff check python tests
-bash -n scripts/*.sh
+(for f in scripts/*.sh; do bash -n "$f" || exit 1; done)
 ```
 
 - No proxy and no credentials are needed: both sources are fetched directly.
