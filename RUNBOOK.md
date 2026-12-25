@@ -47,8 +47,9 @@ from what is on disk.
 ## Capturing the season being played, on GitHub
 
 `.github/workflows/season_capture.yml` runs stages 01 to 03 for this year (or `season`): it refreshes the schedule, then
-saves every final game that is at least 7 days old and not on disk yet, and pushes. By hand only for now (Actions >
-*Season capture*); its weekly schedule is in the file, commented out, until the owner turns it on.
+saves every final game that is at least 7 days old and not on disk yet, and pushes. It runs on Tuesdays at 12:00 UTC from January to
+November, for 2027 only: 2028 passes the repository's size line, so a scheduled run in another year stops red. By hand it
+takes any season (Actions > *Season capture*).
 
 * **Why 7 days:** both sources still correct a game in the days after it, and a saved game is not asked for again
   (`--min-age-days`, 0 by default on a hand run).
