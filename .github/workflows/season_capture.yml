@@ -5,8 +5,9 @@ name: Season capture
 # days after it, and a saved game is not asked for again, so the job waits instead of saving each
 # game twice (one season is about 0.5 GB).
 #
-# DISPATCH-ONLY until the owner approves the schedule below. Weekly, not daily: every run commits a
-# new ~650 KB schedule file, and nothing reads a season from here before it has finished.
+# Weekly for 2027 (owner, 2026-12-25), not daily: every run commits a new ~650 KB schedule file, and
+# nothing reads a season from here before it has finished. 2028 does not fit under the repository's
+# 9.5 GB line, so a scheduled run in any other year stops red until the owner says where it goes.
 #
 # `dry_run` captures into a scratch folder, commits nothing, and compares each game with the stored
 # one (scripts/compare_capture.py): same bytes, same rows in another order, or which values changed.
@@ -26,9 +27,11 @@ on:
         required: false
         type: boolean
         default: false
-  # Tuesdays 12:00 UTC, April to November. Enable only after the owner approves it.
-  # schedule:
-  #   - cron: '0 12 * 4-11 2'
+  # Tuesdays 12:00 UTC. The runs before the season only refresh the schedule: GitHub turns off the
+  # schedules of a public repository after 60 days without a commit, so an April start alone would not
+  # fire.
+  schedule:
+    - cron: '0 12 * 1-11 2'
 
 # Shared with savant_backfill.yml: one run at a time asks Savant and pushes here.
 concurrency:
@@ -40,6 +43,7 @@ permissions:
 
 env:
   SETTLE_DAYS: '7'
+  SCHEDULED_SEASON: '2027'
 
 jobs:
   capture:
@@ -52,6 +56,10 @@ jobs:
         run: |
           SEASON="${SEASON_INPUT:-$(date -u +%Y)}"
           [[ "$SEASON" =~ ^[0-9]{4}$ ]] || { echo "not a season: $SEASON"; exit 1; }
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$SEASON" != "$SCHEDULED_SEASON" ]; then
+            echo "::error::The weekly capture was approved for $SCHEDULED_SEASON only. $SEASON needs the owner's decision."
+            exit 1
+          fi
           echo "SEASON=$SEASON" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@v5
