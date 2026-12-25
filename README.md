@@ -1,6 +1,6 @@
 # **baseballr-mlb-raw** <a href='https://billpetti.github.io/baseballr/'><img alt="baseballr hex logo" src='https://raw.githubusercontent.com/BillPetti/baseballr/master/logo.png' align="right" width="20%" min-width="100px"/></a>
 
-**Raw MLB games as the league and Baseball Savant send them: every completed regular-season and postseason game since 1988, one gzipped file per game.**
+**Raw MLB games as the league and Baseball Savant send them: completed regular-season and postseason games since 1988 (all but 35 from 2000), one gzipped file per game.**
 
 <!-- badges: start -->
 
